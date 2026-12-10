@@ -1,23 +1,54 @@
 {
     "name": "vizrex/laravel-db-utils",
-    "description": "This package provides command line utilities for database related operations like create, backup and restore.",
+    "description": "Artisan commands to create, back up and restore MySQL databases in Laravel, with optional upload to Dropbox and Google Drive.",
     "type": "laravel-package",
-    "license": "proprietary",
-    "authors": [{
-        "name": "Vizrex",
-        "email": "laravel@vizrex.com"
-    }],
-    "minimum-stability": "dev",
+    "license": "MIT",
+    "keywords": ["laravel", "mysql", "database", "backup", "restore", "artisan", "dropbox", "google-drive"],
+    "homepage": "https://github.com/vizrex/laravel-db-utils",
+    "support": {
+        "issues": "https://github.com/vizrex/laravel-db-utils/issues",
+        "source": "https://github.com/vizrex/laravel-db-utils"
+    },
+    "authors": [
+        {
+            "name": "Vizrex",
+            "email": "laravel@vizrex.com"
+        }
+    ],
     "require": {
-        "vizrex/laraviz": "~1",
-        "benjamincrozat/laravel-dropbox-driver": "^2.0",
-        "jackiedo/dotenv-editor": "1.*",
-        "nao-pon/flysystem-google-drive": "~1.1"
+        "php": "^8.3",
+        "google/apiclient": "^2.20",
+        "illuminate/console": "^13.0",
+        "illuminate/database": "^13.0",
+        "illuminate/filesystem": "^13.0",
+        "illuminate/process": "^13.0",
+        "illuminate/support": "^13.0",
+        "league/flysystem": "^3.36",
+        "masbug/flysystem-google-drive-ext": "^3.0",
+        "spatie/flysystem-dropbox": "^3.1"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.32",
+        "orchestra/testbench": "^11.3",
+        "phpunit/phpunit": "^12.5"
     },
     "autoload": {
         "psr-4": {
             "Vizrex\\LaravelDbUtils\\": "src/"
         }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Vizrex\\LaravelDbUtils\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "lint": "pint --test",
+        "format": "pint"
+    },
+    "config": {
+        "sort-packages": true
     },
     "extra": {
         "laravel": {
