@@ -3,129 +3,100 @@
 namespace Vizrex\LaravelDbUtils\Console\Commands;
 
 use Illuminate\Console\Command;
-use Exception;
-use DB;
-use Illuminate\Support\Facades;
-use Config;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+use Throwable;
+use Vizrex\LaravelDbUtils\Support\MySqlClient;
 
-use Vizrex\Laraviz\Console\Commands\BaseCommand;
-
-class RestoreDatabase extends BaseCommand
+class RestoreDatabase extends Command
 {
     /**
-     * The name and signature of the console command.
-     *
      * @var string
      */
-    protected $signature = 'db:restore {path}';
+    protected $signature = 'db:restore {path : The SQL file to restore}';
 
     /**
-     * The console command description.
-     *
      * @var string
      */
-    protected $description = 'This command restores the database at the given path to the database defined in .env file.';
+    protected $description = 'Restore a SQL file into the application\'s MySQL database';
 
-    private $dbName = null;
-    private $dbUser = null;
-    private $dbPassword = null;
-    private $host = null;
-    private $path = null;
-    /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
+    public function handle(): int
     {
-        parent::__construct();
+        $path = (string) $this->argument('path');
 
-        //setting username and password
-        $this->dbName = Config::get("database.connections.mysql.database");
-        $this->dbUser = Config::get("database.connections.mysql.username");
-        $this->dbPassword = Config::get("database.connections.mysql.password");
-        $this->host = Config::get('database.connections.mysql.host'); 
-    }
-
-    /**
-     * Execute the console command.
-     *
-     * @return mixed
-     */
-    public function handle()
-    {       
-        // $this->info('name: '.$this->dbName.' User: '.$this->dbUser.' Password: '.$this->dbPassword.' host: '.$this->host);               
-        $param = $this->argument('path');
-        if (file_exists($param))
-        {
-            $this->path = $param;                
+        if (! is_file($path)) {
+            throw new RuntimeException(__('dbutils::strings.path_not_found', ['target' => $path]));
         }
-        else
-        {            
-            throw new Exception($this->str('path_not_found', ['target' => $param]));
-        }        
 
-        if(!empty($this->path))
-        {    
-            $this->debug($this->str('connecting_to_db', ['target' => $this->dbName]));  
-            try 
-            {
-                DB::connection()->getPdo();                
-            } 
-            catch (\Exception $e) 
-            {
-                throw new Exception($this->str("db_connection_failure", ['target' => $this->dbName]));                
-            }                             
+        // Checked before anything is dropped: an archive cannot be imported.
+        if (str_ends_with($path, '.tar.xz')) {
+            throw new RuntimeException(__('dbutils::strings.file_is_compressed', ['target' => $path]));
+        }
 
-            $tables = DB::select('SHOW TABLES');                
-            if(!empty($tables))
-            {
-                $input = $this->ask($this->str("confirm_drop_tables"));
-                if($input == 'yes')
-                {
-                    DB::statement("SET foreign_key_checks = 0");
-                    foreach($tables as $table) 
-                    {                                                                                                                   
-                        $table_array = get_object_vars($table);
-                        \Schema::drop($table_array[key($table_array)]);
-                    }
-                    DB::statement("SET foreign_key_checks = 1");
-                    $this->info($this->str("existing_db_tables_dropped")); 
-                    $this->restoreDb($this->dbUser, $this->dbPassword, $this->host, $this->dbName, $this->path);                       
-                }
-                else
-                {                    
-                    $this->error($this->str("no_tables_dropped_aborted"));                                                
-                }
+        $stream = fopen($path, 'rb');
+
+        if ($stream === false) {
+            throw new RuntimeException(__('dbutils::strings.file_not_readable', ['target' => $path]));
+        }
+
+        try {
+            return $this->restore($stream);
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
             }
-            else
-            {
-                // $this->info('No existing tables found.');
-                $this->restoreDb($this->dbUser, $this->dbPassword, $this->host, $this->dbName, $this->path);
-            }
-          
-            
         }
-        
     }
 
-    private function restoreDb($dbUser, $dbPassword, $host, $dbName, $path)
+    /**
+     * @param  resource  $stream
+     */
+    private function restore($stream): int
     {
-        $command = sprintf('mysql -u %s -p\'%s\' -h %s %s < %s', $dbUser, $dbPassword, $host, $dbName, $path);
-        $this->info($this->str("restoring_db"));        
-        exec($command, $output, $return);
-        if(!$return)
-        {
-            $this->info($this->str("db_restored_successfully"));            
+        $client = MySqlClient::forConnection('mysql');
+        $database = $client->database();
+
+        if ($database === '') {
+            throw new RuntimeException(__('dbutils::strings.database_not_configured'));
         }
-        else
-        {            
-            throw new Exception($this->str("db_restore_failed"));
+
+        $this->info(__('dbutils::strings.connecting_to_db', ['target' => $database]));
+
+        // Every query goes to the "mysql" connection, which is also the one
+        // the file is imported into, whatever the default connection is.
+        $connection = DB::connection('mysql');
+
+        try {
+            $connection->getPdo();
+        } catch (Throwable $e) {
+            throw new RuntimeException(__('dbutils::strings.db_connection_failure', ['target' => $database]), previous: $e);
         }
-    }
-    
-    protected function setNamespace()
-    {
-        $this->namespace = \Vizrex\LaravelDbUtils\LaravelDbUtilsProvider::getNamespace();
+
+        $schema = $connection->getSchemaBuilder();
+
+        if ($schema->getTableListing($database) !== [] || $schema->getViews($database) !== []) {
+            if ($this->ask(__('dbutils::strings.confirm_drop_tables')) !== 'yes') {
+                $this->error(__('dbutils::strings.no_tables_dropped_aborted'));
+
+                return self::FAILURE;
+            }
+
+            $schema->dropAllViews();
+            $schema->dropAllTables();
+
+            $this->info(__('dbutils::strings.existing_db_tables_dropped'));
+        }
+
+        $this->info(__('dbutils::strings.restoring_db'));
+
+        $result = $client->run('mysql', [$database], $stream);
+
+        if ($result->failed()) {
+            throw new RuntimeException(__('dbutils::strings.db_restore_failed', ['reason' => trim($result->errorOutput())]));
+        }
+
+        $this->info(__('dbutils::strings.db_restored_successfully'));
+
+        return self::SUCCESS;
     }
 }

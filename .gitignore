@@ -3,3 +3,6 @@
 /composer.lock
 /*.out
 /*.rdb
+/.idea/
+.phpunit.cache/
+/.phpunit.result.cache
